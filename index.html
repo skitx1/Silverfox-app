@@ -26,30 +26,48 @@ USAGE
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0f1420">
 <meta name="apple-mobile-web-app-title" content="SilverFox">
 <title>SilverFox</title>
 <style>
-  :root { color-scheme: light dark; }
-  body { font: 18px -apple-system, sans-serif; margin: 0 auto; max-width: 520px;
-         padding: calc(env(safe-area-inset-top) + 16px) 16px 48px; }
-  textarea, input, button { font: inherit; box-sizing: border-box; width: 100%;
-         border-radius: 12px; border: 1px solid #8888; padding: 12px; }
-  textarea { min-height: 96px; }
+  :root { color-scheme: dark; --bg:#0f1420; --card:#1a2233; --line:#2c3750; --text:#f2f4f8;
+          --dim:#9aa5bd; --fox:#ff8a3d; }
+  body { font: 18px -apple-system, sans-serif; margin: 0 auto; max-width: 520px; color: var(--text);
+         background: var(--bg); padding: calc(env(safe-area-inset-top) + 16px) 16px 48px; }
+  .brand { font-weight: 800; letter-spacing: .5px; margin: 0 4px 12px; }
+  .brand span { color: var(--fox); }
+  header { background: linear-gradient(135deg, #ff8a3d, #e0527a); border-radius: 22px;
+           padding: 18px 20px; color: #fff; box-shadow: 0 10px 28px #e0527a44; }
+  header h2 { margin: 0 0 4px; font-size: 34px; }
+  header .small { opacity: .92; }
+  h3 { margin: 28px 4px 8px; font-size: 14px; text-transform: uppercase; letter-spacing: 1px; color: var(--dim); }
+  textarea, input, button { font: inherit; box-sizing: border-box; width: 100%; color: var(--text);
+           background: var(--card); border-radius: 16px; border: 1px solid var(--line); padding: 14px; }
+  textarea { min-height: 96px; margin-top: 16px; }
+  textarea:focus, input:focus { outline: 2px solid var(--fox); border-color: transparent; }
   button { margin-top: 10px; font-weight: 600; }
-  button.go { background: #1a7f37; color: #fff; border: 0; }
-  button:disabled { opacity: .4; }
-  #live { text-align: center; margin: 14px 0; }
-  #cal { font-size: 56px; font-weight: 700; }
-  .small { font-size: 15px; opacity: .75; }
-  .meal { display: flex; justify-content: space-between; gap: 8px; padding: 10px 0;
-          border-bottom: 1px solid #8884; }
-  .meal button { width: auto; margin: 0; padding: 6px 10px; font-size: 14px; }
+  button.go { background: #22a55a; color: #fff; border: 0; font-size: 20px; padding: 16px; }
+  button:disabled { opacity: .35; }
+  button:active { transform: scale(.98); }
+  #live { text-align: center; margin: 14px 0; background: var(--card); border: 1px solid var(--line);
+          border-radius: 22px; padding: 18px 14px; }
+  #cal { font-size: 60px; font-weight: 800; color: var(--fox); font-variant-numeric: tabular-nums; }
+  .small { font-size: 15px; color: var(--dim); }
+  header .small { color: #fff; }
+  .meal { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 12px 14px;
+          background: var(--card); border-radius: 14px; margin-bottom: 8px; }
+  .meal button { width: auto; margin: 0; padding: 6px 10px; font-size: 14px; color: var(--dim);
+          background: transparent; }
+  #keyBtn { background: transparent; border: 0; color: var(--dim); font-size: 14px; margin-top: 24px; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
+<div class="brand">🦊 Silver<span>Fox</span></div>
+<header>
 <h2 id="today">0 kcal today</h2>
 <div class="small" id="macros"></div>
+</header>
 
 <textarea id="words" placeholder="Tap here, then the microphone, and say your meal"></textarea>
 
