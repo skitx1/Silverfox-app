@@ -15,6 +15,7 @@ DATA CONTRACTS  (browser localStorage on the phone)
                             totals {calories,protein_g,carbs_g,fat_g},
                             notes, edited }
   silverfox_protein_goal: daily protein goal in grams, set by the user
+  silverfox_family      : JSON array of {name, view, owner} family links
   silverfox_gemini_key  : Gemini API key, entered once. Never in this file.
   MODEL constant        : swap if Google renames the model.
 
@@ -115,8 +116,14 @@ USAGE
 <div id="list"></div>
 <h3>Summaries</h3>
 <div class="small" id="sums"></div>
+<div id="family" hidden>
+<h3>Family</h3>
+<div id="people"></div>
+<button id="invite">Invite family</button>
+</div>
 <button id="keyBtn">Reset API key</button>
 
+<script src="share.js"></script>
 <script>
 const MODEL = "gemini-2.5-flash";
 const GAP_MS = 3000;   // shortest time between lookups while words keep coming
@@ -322,8 +329,63 @@ function render() {
     const avg = logged ? Math.round(total(hit.map(m => m.totals)).calories / logged) : 0;
     return "Last " + n + " days: " + avg + " kcal/day, " + logged + " days logged";
   }).join(" | ");
+  publish();
 }
+// Family links: each person has their own, holding today's totals only.
+const people = () => JSON.parse(localStorage.getItem("silverfox_family") || "[]");
+const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(20)),
+  b => b.toString(16).padStart(2, "0")).join("");
+function snapshot() {
+  const day = dayKey(new Date());
+  const meals = load().filter(m => m.day === day);
+  const t = total(meals.map(m => m.totals));
+  return { day, calories: Math.round(t.calories), protein_g: Math.round(t.protein_g), meals: meals.length };
+}
+function publish() {
+  if (!shareReady()) return;
+  for (const p of people())
+    rpc("update_share", { owner_key: p.owner, data: snapshot() }).catch(() => {});
+}
+function renderFamily() {
+  $("family").hidden = !shareReady();
+  $("people").textContent = "";
+  for (const p of people()) {
+    const row = document.createElement("div");
+    row.className = "meal";
+    const label = document.createElement("span");
+    label.textContent = p.name;
+    const send = document.createElement("button");
+    send.textContent = "Send link";
+    send.onclick = () => {
+      const url = new URL("family.html#" + p.view, location.href).href;
+      if (navigator.share) navigator.share({ url }).catch(() => {});
+      else prompt("Copy this link", url);
+    };
+    const off = document.createElement("button");
+    off.textContent = "Turn off";
+    off.onclick = async () => {
+      if (!confirm("Turn off the link for " + p.name + "?")) return;
+      try { await rpc("delete_share", { owner_key: p.owner }); }
+      catch (e) { return alert("Could not turn it off. The link still works. Try again."); }
+      localStorage.setItem("silverfox_family", JSON.stringify(people().filter(x => x.view !== p.view)));
+      renderFamily();
+    };
+    row.append(label, send, off);
+    $("people").append(row);
+  }
+}
+$("invite").onclick = async () => {
+  const name = (prompt("Who is this link for?") || "").trim();
+  if (!name) return;
+  const p = { name, view: newKey(), owner: newKey() };
+  try { await rpc("create_share", { view_key: p.view, owner_key: p.owner, data: snapshot() }); }
+  catch (e) { return alert("Could not make the link. Try again."); }
+  localStorage.setItem("silverfox_family", JSON.stringify([...people(), p]));
+  renderFamily();
+};
+
 document.addEventListener("visibilitychange", render);
+renderFamily();
 render();
 </script>
 </body>

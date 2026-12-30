@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<!--
+family.html   (destination path: repo root, skitx1/silverfox-app/family.html)
+
+OBJECTIVE  Look-only page a family member opens from a private link.
+CREATED    2026-12-30 12:45 America/Chicago
+CONTRACT   URL is family.html#<view_key>; reads get_share (see share_setup.sql).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>SilverFox Family</title>
+<style>
+  body { font: 22px -apple-system, sans-serif; background: #0f1420; color: #f2f4f8; margin: 0 auto;
+         max-width: 520px; padding: 24px 16px; }
+  .card { background: linear-gradient(135deg, #f4f7fb, #b9c4d6 55%, #dfe6f0); color: #141b2b;
+          border-radius: 24px; padding: 22px; font-weight: 700; }
+  #cal { font-size: 40px; }
+</style>
+</head>
+<body>
+<h1>SilverFox</h1>
+<div class="card">
+  <div id="when">Loading…</div>
+  <div id="cal"></div>
+  <div id="pro"></div>
+  <div id="meals"></div>
+</div>
+<script src="share.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+async function load() {
+  try {
+    const r = shareReady() && await rpc("get_share", { view_key: location.hash.slice(1) });
+    if (!r) {
+      $("when").textContent = "This link is off or not valid.";
+      $("cal").textContent = $("pro").textContent = $("meals").textContent = "";
+      return;
+    }
+    const d = r.data, n = new Date();
+    const today = n.getFullYear() + "-" + String(n.getMonth() + 1).padStart(2, "0") + "-" +
+      String(n.getDate()).padStart(2, "0");
+    $("when").textContent = d.day === today ? "Today" : "Last update: " + d.day;
+    $("cal").textContent = d.calories + " kcal";
+    $("pro").textContent = "Protein " + d.protein_g + " g";
+    $("meals").textContent = "Meals logged: " + d.meals;
+  } catch (e) {
+    $("when").textContent = "Could not load. Try again shortly.";
+  }
+}
+document.addEventListener("visibilitychange", load);
+addEventListener("hashchange", load);
+load();
+</script>
+</body>
+</html>
