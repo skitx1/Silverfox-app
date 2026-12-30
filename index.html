@@ -14,6 +14,7 @@ DATA CONTRACTS  (browser localStorage on the phone)
                           { id, ts, day "YYYY-MM-DD", name, source, items[],
                             totals {calories,protein_g,carbs_g,fat_g},
                             notes, edited }
+  silverfox_protein_goal: daily protein goal in grams, set by the user
   silverfox_gemini_key  : Gemini API key, entered once. Never in this file.
   MODEL constant        : swap if Google renames the model.
 
@@ -31,8 +32,8 @@ USAGE
 <title>SilverFox</title>
 <style>
   :root { color-scheme: dark; --bg:#0f1420; --card:#1a2233; --line:#2c3750; --text:#f2f4f8;
-          --dim:#9aa5bd; --fox:#cfd8e6; }
-  body { font: 18px -apple-system, sans-serif; margin: 0 auto; max-width: 520px; color: var(--text);
+          --dim:#c3ccdd; --fox:#cfd8e6; }
+  body { font: 21px -apple-system, sans-serif; margin: 0 auto; max-width: 520px; color: var(--text);
          background: radial-gradient(120% 340px at 20% 0, #2a3652, var(--bg)) no-repeat var(--bg);
          padding: calc(env(safe-area-inset-top) + 16px) 16px 48px; }
   .brand { display: flex; align-items: center; gap: 12px; margin: 0 2px 18px; font-size: 32px;
@@ -43,25 +44,29 @@ USAGE
            padding: 22px 22px; color: #141b2b; box-shadow: 0 12px 30px #b9c4d633; }
   header h2 { margin: 0 0 4px; font-size: 34px; }
   header .small { font-weight: 600; }
-  h3 { margin: 28px 4px 8px; font-size: 14px; text-transform: uppercase; letter-spacing: 1px; color: var(--dim); }
+  h3 { margin: 28px 4px 8px; font-size: 18px; text-transform: uppercase; letter-spacing: 1px; color: var(--dim); }
   textarea, input, button { font: inherit; box-sizing: border-box; width: 100%; color: var(--text);
-           background: var(--card); border-radius: 16px; border: 1px solid var(--line); padding: 14px; }
+           background: var(--card); border-radius: 16px; border: 1px solid #56668a; padding: 17px; }
   textarea { min-height: 96px; margin-top: 16px; }
   textarea:focus, input:focus { outline: 2px solid var(--fox); border-color: transparent; }
   button { margin-top: 10px; font-weight: 600; }
-  button.go { background: linear-gradient(135deg, #2fbf6c, #1c8f4e); color: #fff; box-shadow: 0 8px 20px #22a55a44; border: 0; font-size: 20px; padding: 16px; }
-  button:disabled { opacity: .35; }
+  button.go { background: linear-gradient(135deg, #2fbf6c, #1c8f4e); color: #fff; box-shadow: 0 8px 20px #22a55a44; border: 0; font-size: 24px; padding: 20px; }
+  button:disabled { opacity: .55; }
   button:active { transform: scale(.98); }
   #live { text-align: center; margin: 14px 0; background: var(--card); border: 1px solid var(--line);
           border-radius: 24px; padding: 20px 14px; box-shadow: 0 10px 24px #0006; }
   #cal { font-size: 60px; font-weight: 800; color: var(--fox); font-variant-numeric: tabular-nums; }
-  .small { font-size: 15px; color: var(--dim); }
+  .small { font-size: 18px; color: var(--dim); }
   header .small { color: #2c3750; }
   .meal { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 12px 14px;
           background: var(--card); border-radius: 14px; margin-bottom: 8px; }
-  .meal button { width: auto; margin: 0; padding: 6px 10px; font-size: 14px; color: var(--dim);
+  .meal button { width: auto; margin: 0; padding: 12px 16px; min-height: 48px; font-size: 18px; color: var(--dim);
           background: transparent; }
-  #keyBtn { background: transparent; border: 0; color: var(--dim); font-size: 14px; margin-top: 24px; }
+  #keyBtn { background: transparent; border: 0; color: var(--dim); font-size: 18px; margin-top: 24px; }
+  #protein { font-size: 26px; font-weight: 800; margin-top: 14px; }
+  #bar { height: 18px; border-radius: 9px; background: #7f8ca6; overflow: hidden; margin: 8px 0; }
+  #fill { height: 100%; width: 0; background: #14663a; }
+  #goalBtn { background: #141b2b; color: #fff; border: 0; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -79,7 +84,10 @@ USAGE
 </svg><div>Silver<span>Fox</span></div></div>
 <header>
 <h2 id="today">0 kcal today</h2>
+<div id="protein"></div>
+<div id="bar" hidden><div id="fill"></div></div>
 <div class="small" id="macros"></div>
+<button id="goalBtn">Set protein goal</button>
 </header>
 
 <textarea id="words" placeholder="Tap here, then the microphone, and say your meal"></textarea>
@@ -266,6 +274,15 @@ $("photo").onchange = async () => {
     data: c.toDataURL("image/jpeg", 0.8).split(",")[1] } }], "photo");
 };
 
+$("goalBtn").onclick = () => {
+  const v = prompt("Daily protein goal in grams", localStorage.getItem("silverfox_protein_goal") || "");
+  if (v === null) return;
+  const g = Math.round(num(v));
+  if (g > 0) localStorage.setItem("silverfox_protein_goal", String(g));
+  else localStorage.removeItem("silverfox_protein_goal");
+  render();
+};
+
 $("keyBtn").onclick = () => { localStorage.removeItem("silverfox_gemini_key"); apiKey(); };
 
 function render() {
@@ -274,7 +291,13 @@ function render() {
   const today = meals.filter(m => m.day === dayKey(now));
   const t = total(today.map(m => m.totals));
   $("today").textContent = Math.round(t.calories) + " kcal today";
-  $("macros").textContent = macroText(t);
+  $("macros").textContent = "Carbs " + Math.round(t.carbs_g) + " g · Fat " + Math.round(t.fat_g) + " g";
+  const goal = num(localStorage.getItem("silverfox_protein_goal"));
+  const had = Math.round(t.protein_g);
+  $("protein").textContent = goal ? "Protein " + had + " of " + goal + " g" : "Protein " + had + " g";
+  $("bar").hidden = !goal;
+  $("fill").style.width = goal ? Math.min(100, had / goal * 100) + "%" : "0";
+  $("goalBtn").textContent = goal ? "Change protein goal" : "Set protein goal";
   $("list").textContent = today.length ? "" : "Nothing logged yet";
   for (const m of today.slice().reverse()) {
     const row = document.createElement("div");
