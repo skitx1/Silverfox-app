@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<!--
+index.html   (destination path: repo root, skitx1/silverfox-app/index.html)
+
+OBJECTIVE
+  SilverFox web meal logger. Dictate or type a meal and see the calorie
+  estimate update while the words come in. Nothing is saved until
+  "Add to Today" is tapped. Ported from silverfox_v2.js (Scriptable).
+
+CREATED: 2026-12-30 06:20 America/Chicago
+
+DATA CONTRACTS  (browser localStorage on the phone)
+  silverfox_meals       : JSON array of
+                          { id, ts, day "YYYY-MM-DD", name, source, items[],
+                            totals {calories,protein_g,carbs_g,fat_g},
+                            notes, edited }
+  silverfox_gemini_key  : Gemini API key, entered once. Never in this file.
+  MODEL constant        : swap if Google renames the model.
+
+USAGE
+  Open in Safari, Share, Add to Home Screen. Tap the text box, then the
+  keyboard microphone, and talk.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="SilverFox">
+<title>SilverFox</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 18px -apple-system, sans-serif; margin: 0 auto; max-width: 520px;
+         padding: calc(env(safe-area-inset-top) + 16px) 16px 48px; }
+  textarea, input, button { font: inherit; box-sizing: border-box; width: 100%;
+         border-radius: 12px; border: 1px solid #8888; padding: 12px; }
+  textarea { min-height: 96px; }
+  button { margin-top: 10px; font-weight: 600; }
+  button.go { background: #1a7f37; color: #fff; border: 0; }
+  button:disabled { opacity: .4; }
+  #live { text-align: center; margin: 14px 0; }
+  #cal { font-size: 56px; font-weight: 700; }
+  .small { font-size: 15px; opacity: .75; }
+  .meal { display: flex; justify-content: space-between; gap: 8px; padding: 10px 0;
+          border-bottom: 1px solid #8884; }
+  .meal button { width: auto; margin: 0; padding: 6px 10px; font-size: 14px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h2 id="today">0 kcal today</h2>
+<div class="small" id="macros"></div>
+
+<textarea id="words" placeholder="Tap here, then the microphone, and say your meal"></textarea>
+
+<div id="live">
+  <div id="cal">–</div>
+  <div class="small" id="status">Waiting for your meal</div>
+  <div class="small" id="detail"></div>
+</div>
+
+<div id="edit" hidden>
+  <label class="small">Calories<input id="eCal" type="number" inputmode="numeric"></label>
+  <label class="small">Protein (g)<input id="ePro" type="number" inputmode="numeric"></label>
+  <label class="small">Carbs (g)<input id="eCarb" type="number" inputmode="numeric"></label>
+  <label class="small">Fat (g)<input id="eFat" type="number" inputmode="numeric"></label>
+</div>
+
+<button class="go" id="add" disabled>Add to Today</button>
+<button id="editBtn" disabled>Edit Numbers</button>
+<button id="cancel">Cancel, don't add</button>
+<button id="photoBtn">Take a photo</button>
+<input id="photo" type="file" accept="image/*" hidden>
+
+<h3>Today's meals</h3>
+<div id="list"></div>
+<h3>Summaries</h3>
+<div class="small" id="sums"></div>
+<button id="keyBtn">Reset API key</button>
+
+<script>
+const MODEL = "gemini-2.5-flash";
+const GAP_MS = 3000;   // shortest time between lookups while words keep coming
+const PAUSE_MS = 900;  // a pause this long triggers a lookup
+const $ = id => document.getElementById(id);
+const num = v => Number.isFinite(Number(v)) ? Number(v) : 0;
+
+const PROMPT = "You are a careful nutrition estimator. Identify every food and drink, " +
+  "estimate a realistic portion, then calories, protein, carbs and fat. The description " +
+  "may be an unfinished sentence; count only foods actually named. Reply with JSON only: " +
+  '{"meal_name":string,"items":[{"name":string,"portion":string,"calories":number,' +
+  '"protein_g":number,"carbs_g":number,"fat_g":number}],"notes":string}. ' +
+  "If nothing is food, return an empty items list.";
+
+function load() {
+  const raw = localStorage.getItem("silverfox_meals");
+  return raw ? JSON.parse(raw) : [];
+}
+const save = m => localStorage.setItem("silverfox_meals", JSON.stringify(m));
+const dayKey = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") +
+  "-" + String(d.getDate()).padStart(2, "0");
+
+function total(list) {
+  const t = { calories: 0, protein_g: 0, carbs_g: 0, fat_g: 0 };
+  for (const x of list) for (const k in t) t[k] += num(x[k]);
+  return t;
+}
+const macroText = t => "Protein " + Math.round(t.protein_g) + " g · Carbs " +
+  Math.round(t.carbs_g) + " g · Fat " + Math.round(t.fat_g) + " g";
+
+function apiKey() {
+  let k = localStorage.getItem("silverfox_gemini_key");
+  if (!k) {
+    k = (prompt("Paste your Gemini API key (saved on this phone only)") || "").trim();
+    if (k) localStorage.setItem("silverfox_gemini_key", k);
+  }
+  return k;
+}
+
+async function ask(parts) {
+  const key = apiKey();
+  if (!key) throw new Error("No API key entered.");
+  const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" +
+    MODEL + ":generateContent", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify({ contents: [{ parts }],
+      generationConfig: { responseMimeType: "application/json", temperature: 0.2 } })
+  });
+  const body = await res.json();
+  if (!res.ok) {
+    throw new Error(res.status === 429 ? "Too many lookups. Wait a moment."
+      : (body.error && body.error.message) || "HTTP " + res.status);
+  }
+  const text = body.candidates[0].content.parts.map(p => p.text || "").join("");
+  const o = JSON.parse(text);
+  const items = Array.isArray(o.items) ? o.items : [];
+  return { name: String(o.meal_name || (items[0] && items[0].name) || "Meal"),
+           items, totals: total(items), notes: String(o.notes || ""), edited: false };
+}
+
+let draft = null;        // estimate on screen
+let draftFor = "";       // the words (or "photo") it was made from
+let seq = 0;             // newer requests make older answers stale
+let pauseTimer = null;
+let lastSent = 0;
+
+function show(status) {
+  const current = draft && (draftFor === "photo" || draftFor === $("words").value.trim());
+  $("cal").textContent = draft ? Math.round(draft.totals.calories) + " kcal" : "–";
+  $("status").textContent = status ||
+    (current ? "Check it, then add" : draft ? "Estimate so far…" : "Waiting for your meal");
+  $("detail").textContent = draft ? draft.items.map(i =>
+    i.name + " " + Math.round(num(i.calories))).join(", ") + " · " + macroText(draft.totals) : "";
+  $("add").disabled = $("editBtn").disabled = !current;
+}
+
+async function lookup(parts, label) {
+  const mine = ++seq;
+  lastSent = Date.now();
+  show("Counting…");
+  try {
+    const meal = await ask(parts);
+    if (mine !== seq) return;
+    draft = meal.items.length ? meal : null;
+    draftFor = label;
+    show(draft ? "" : "No food found yet");
+  } catch (e) {
+    if (mine === seq) show("Could not count: " + e.message);
+  }
+}
+
+function lookupWords() {
+  const text = $("words").value.trim();
+  if (!text || (draft && draftFor === text)) return show();
+  lookup([{ text: PROMPT + " Meal description: " + text }], text);
+}
+
+$("words").addEventListener("input", () => {
+  clearTimeout(pauseTimer);
+  $("edit").hidden = true;
+  if (!$("words").value.trim()) return reset();
+  if (draftFor === "photo") { draft = null; draftFor = ""; }
+  show();
+  // While words keep coming, still count every GAP_MS. Always count after a pause.
+  if (Date.now() - lastSent >= GAP_MS && $("words").value.trim().includes(" ")) lookupWords();
+  pauseTimer = setTimeout(lookupWords, PAUSE_MS);
+});
+
+function reset() {
+  clearTimeout(pauseTimer);
+  seq++; draft = null; draftFor = "";
+  $("words").value = ""; $("photo").value = ""; $("edit").hidden = true;
+  show();
+}
+
+$("cancel").onclick = reset;
+
+$("editBtn").onclick = () => {
+  const t = draft.totals;
+  $("eCal").value = Math.round(t.calories); $("ePro").value = Math.round(t.protein_g);
+  $("eCarb").value = Math.round(t.carbs_g); $("eFat").value = Math.round(t.fat_g);
+  $("edit").hidden = false;
+};
+$("edit").addEventListener("input", () => {
+  draft.totals = { calories: num($("eCal").value), protein_g: num($("ePro").value),
+                   carbs_g: num($("eCarb").value), fat_g: num($("eFat").value) };
+  draft.edited = true;
+  $("cal").textContent = Math.round(draft.totals.calories) + " kcal";
+});
+
+$("add").onclick = () => {
+  const now = new Date();
+  const meals = load();
+  meals.push({ ...draft, id: String(now.getTime()), ts: now.toISOString(), day: dayKey(now),
+               source: draftFor === "photo" ? "photo" : "text" });
+  save(meals);
+  $("words").blur();
+  reset();
+  render();
+};
+
+$("photoBtn").onclick = () => $("photo").click();
+$("photo").onchange = async () => {
+  const file = $("photo").files[0];
+  if (!file) return;
+  clearTimeout(pauseTimer);
+  $("words").value = ""; draft = null;
+  const img = await createImageBitmap(file);
+  const r = Math.min(1, 1024 / Math.max(img.width, img.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(img.width * r); c.height = Math.round(img.height * r);
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  lookup([{ text: PROMPT }, { inline_data: { mime_type: "image/jpeg",
+    data: c.toDataURL("image/jpeg", 0.8).split(",")[1] } }], "photo");
+};
+
+$("keyBtn").onclick = () => { localStorage.removeItem("silverfox_gemini_key"); apiKey(); };
+
+function render() {
+  const meals = load();
+  const now = new Date();
+  const today = meals.filter(m => m.day === dayKey(now));
+  const t = total(today.map(m => m.totals));
+  $("today").textContent = Math.round(t.calories) + " kcal today";
+  $("macros").textContent = macroText(t);
+  $("list").textContent = today.length ? "" : "Nothing logged yet";
+  for (const m of today.slice().reverse()) {
+    const row = document.createElement("div");
+    row.className = "meal";
+    const label = document.createElement("span");
+    label.textContent = m.name + " · " + Math.round(m.totals.calories) + " kcal";
+    const del = document.createElement("button");
+    del.textContent = "Delete";
+    del.onclick = () => {
+      if (!confirm("Delete " + m.name + "?")) return;
+      save(load().filter(x => x.id !== m.id));
+      render();
+    };
+    row.append(label, del);
+    $("list").append(row);
+  }
+  $("sums").textContent = [7, 30].map(n => {
+    const days = new Set();
+    for (let i = 0; i < n; i++) days.add(dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i)));
+    const hit = meals.filter(m => days.has(m.day));
+    const logged = new Set(hit.map(m => m.day)).size;
+    const avg = logged ? Math.round(total(hit.map(m => m.totals)).calories / logged) : 0;
+    return "Last " + n + " days: " + avg + " kcal/day, " + logged + " days logged";
+  }).join(" | ");
+}
+document.addEventListener("visibilitychange", render);
+render();
+</script>
+</body>
+</html>
