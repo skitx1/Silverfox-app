@@ -42,7 +42,7 @@ function validParts(parts) {
 
 async function overLimit(store, ip, day) {
   const mine = "ip:" + day + ":" + ip, all = "all:" + day;
-  const [a, b] = (await Promise.all([store.get(mine), store.get(all)])).map(Number);
+  const [a, b] = (await Promise.all([store.get(mine), store.get(all)])).map(v => Number(v) || 0);
   if (a >= PER_PERSON || b >= EVERYONE) return true;
   const keep = { expirationTtl: 172800 };
   await Promise.all([store.put(mine, String(a + 1), keep), store.put(all, String(b + 1), keep)]);
