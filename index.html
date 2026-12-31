@@ -14,14 +14,15 @@ DATA CONTRACTS  (browser localStorage on the phone)
                           { id, ts, day "YYYY-MM-DD", name, source, items[],
                             totals {calories,protein_g,carbs_g,fat_g},
                             notes, edited }
-  silverfox_protein_goal: daily protein goal in grams, set by the user
+  silverfox_protein_goal: daily protein goal in grams, worked out by the AI
+  silverfox_goals       : {weight (lb), aim (own words)}
   silverfox_family      : JSON array of {name, view, owner} family links
   silverfox_gemini_key  : Gemini API key, entered once. Never in this file.
   MODEL constant        : swap if Google renames the model.
 
 USAGE
-  Open in Safari, Share, Add to Home Screen. Tap the text box, then the
-  keyboard microphone, and talk.
+  Open in Safari, Share, Add to Home Screen. Tap "Say your meal" and talk,
+  or type in the box.
 -->
 <html lang="en">
 <head>
@@ -68,6 +69,20 @@ USAGE
   #bar { height: 18px; border-radius: 9px; background: #7f8ca6; overflow: hidden; margin: 8px 0; }
   #fill { height: 100%; width: 0; background: #14663a; }
   #goalBtn { background: #141b2b; color: #fff; border: 0; }
+  #mic { margin-top: 16px; font-size: 27px; font-weight: 800; padding: 26px; border: 0; color: #141b2b;
+         background: linear-gradient(135deg, #f4f7fb, #b9c4d6); }
+  #mic.on { background: #c8323c; color: #fff; }
+  #goals label { display: block; margin-top: 12px; color: #141b2b; }
+  #goals input, #goals textarea { color: var(--text); }
+  #goals .check input { width: 26px; height: 26px; vertical-align: middle; }
+  #gMsg { margin-top: 8px; }
+  #hello { font-size: 17px; font-weight: 500; color: var(--dim); letter-spacing: 0; }
+  .pair { display: flex; gap: 10px; }
+  .pair > * { flex: 1; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 14px;
+          font-size: 18px; color: var(--dim); }
+  .stat b { display: block; font-size: 28px; color: var(--text); }
+  .meal { border-left: 6px solid var(--fox); }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -82,16 +97,25 @@ USAGE
 <path d="M12 34 L27 37 L32 55 Z M52 34 L37 37 L32 55 Z" fill="#ffffff"/>
 <path d="M20 30 L27 32 L25 35 Z M44 30 L37 32 L39 35 Z" fill="#141b2b"/>
 <circle cx="32" cy="52" r="3.5" fill="#141b2b"/>
-</svg><div>Silver<span>Fox</span></div></div>
+</svg><div>Silver<span>Fox</span><div id="hello"></div></div></div>
 <header>
 <h2 id="today">0 kcal today</h2>
 <div id="protein"></div>
 <div id="bar" hidden><div id="fill"></div></div>
 <div class="small" id="macros"></div>
-<button id="goalBtn">Set protein goal</button>
+<button id="goalBtn">Set my goals</button>
+<div id="goals" hidden>
+<label class="small">Your weight in pounds<input id="gWeight" type="number" inputmode="numeric"></label>
+<label class="small">Your goals, in your own words<textarea id="gAim" placeholder="Lose a little weight and keep my strength"></textarea></label>
+<label class="small check"><input id="gKidney" type="checkbox"> I have kidney disease</label>
+<button id="gSave">Work out my protein goal</button>
+<div class="small" id="gMsg"></div>
+</div>
 </header>
 
-<textarea id="words" placeholder="Tap here, then the microphone, and say your meal"></textarea>
+<button id="mic">🎤 Say your meal</button>
+<button id="photoBtn">📷 Take a photo</button>
+<textarea id="words" placeholder="Or type your meal here"></textarea>
 
 <div id="live">
   <div id="cal">–</div>
@@ -107,15 +131,16 @@ USAGE
 </div>
 
 <button class="go" id="add" disabled>Add to Today</button>
+<div class="pair">
 <button id="editBtn" disabled>Edit Numbers</button>
-<button id="cancel">Cancel, don't add</button>
-<button id="photoBtn">Take a photo</button>
+<button id="cancel">Cancel</button>
+</div>
 <input id="photo" type="file" accept="image/*" hidden>
 
 <h3>Today's meals</h3>
 <div id="list"></div>
 <h3>Summaries</h3>
-<div class="small" id="sums"></div>
+<div class="pair" id="sums"></div>
 <div id="family" hidden>
 <h3>Family</h3>
 <div id="people"></div>
@@ -163,9 +188,7 @@ function apiKey() {
   return k;
 }
 
-async function ask(parts) {
-  const key = apiKey();
-  if (!key) throw new Error("No API key entered.");
+async function gemini(key, parts) {
   const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" +
     MODEL + ":generateContent", {
     method: "POST",
@@ -179,7 +202,13 @@ async function ask(parts) {
       : (body.error && body.error.message) || "HTTP " + res.status);
   }
   const text = body.candidates[0].content.parts.map(p => p.text || "").join("");
-  const o = JSON.parse(text);
+  return JSON.parse(text);
+}
+
+async function ask(parts) {
+  const key = apiKey();
+  if (!key) throw new Error("No API key entered.");
+  const o = await gemini(key, parts);
   const items = Array.isArray(o.items) ? o.items : [];
   return { name: String(o.meal_name || (items[0] && items[0].name) || "Meal"),
            items, totals: total(items), notes: String(o.notes || ""), edited: false };
@@ -192,7 +221,8 @@ let pauseTimer = null;
 let lastSent = 0;
 
 function show(status) {
-  const current = draft && (draftFor === "photo" || draftFor === $("words").value.trim());
+  const current = draft && (draftFor === "photo" || draftFor === "voice" ||
+    draftFor === $("words").value.trim());
   $("cal").textContent = draft ? Math.round(draft.totals.calories) + " kcal" : "–";
   $("status").textContent = status ||
     (current ? "Check it, then add" : draft ? "Estimate so far…" : "Waiting for your meal");
@@ -226,7 +256,8 @@ $("words").addEventListener("input", () => {
   clearTimeout(pauseTimer);
   $("edit").hidden = true;
   if (!$("words").value.trim()) return reset();
-  if (draftFor === "photo") { draft = null; draftFor = ""; }
+  stopMic(false);
+  if (draftFor && draftFor !== $("words").value.trim() && /^(photo|voice)/.test(draftFor)) { seq++; draft = null; draftFor = ""; }
   show();
   // While words keep coming, still count every GAP_MS. Always count after a pause.
   if (Date.now() - lastSent >= GAP_MS && $("words").value.trim().includes(" ")) lookupWords();
@@ -234,6 +265,7 @@ $("words").addEventListener("input", () => {
 });
 
 function reset() {
+  stopMic(false);
   clearTimeout(pauseTimer);
   seq++; draft = null; draftFor = "";
   $("words").value = ""; $("photo").value = ""; $("edit").hidden = true;
@@ -241,6 +273,76 @@ function reset() {
 }
 
 $("cancel").onclick = reset;
+
+// ---- One tap: record, count while talking, stop by itself after a quiet spell.
+const QUIET_MS = 3000, WAIT_MS = 10000, MAX_MS = 60000, EVERY_MS = 5000;
+let mic = null;   // the recording in progress
+
+const toBase64 = blob => new Promise(done => {
+  const f = new FileReader();
+  f.onload = () => done(f.result.split(",")[1]);
+  f.readAsDataURL(blob);
+});
+async function countAudio(chunks, type, label) {
+  const mine = seq;
+  const data = await toBase64(new Blob(chunks, { type }));
+  if (mine !== seq) return;   // cancelled or replaced meanwhile
+  await lookup([{ text: PROMPT + " The attached audio is the spoken meal description." },
+    { inline_data: { mime_type: type.split(";")[0], data } }], label);
+}
+function stopMic(count) {
+  const m = mic;
+  if (!m) return;
+  mic = null;
+  m.count = count;
+  clearInterval(m.timer);
+  if (m.rec && m.rec.state !== "inactive") m.rec.stop();
+  if (m.stream) m.stream.getTracks().forEach(t => t.stop());
+  m.audio.close();
+  $("mic").classList.remove("on");
+  $("mic").textContent = "🎤 Say your meal";
+}
+async function startMic() {
+  if (!apiKey()) return show("No API key entered.");
+  reset();
+  const m = mic = { audio: new (window.AudioContext || window.webkitAudioContext)(), chunks: [] };
+  $("mic").classList.add("on");
+  $("mic").textContent = "■ Listening… tap when done";
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (mic !== m) return stream.getTracks().forEach(t => t.stop());
+    m.stream = stream;
+    m.audio.resume();
+    const meter = m.audio.createAnalyser();
+    m.audio.createMediaStreamSource(stream).connect(meter);
+    const wave = new Float32Array(meter.fftSize);
+    m.rec = new MediaRecorder(stream);
+    m.rec.ondataavailable = e => { if (e.data.size) m.chunks.push(e.data); };
+    m.rec.onstop = () => {
+      if (m.count && m.chunks.length) countAudio(m.chunks, m.rec.mimeType || m.chunks[0].type, "voice");
+    };
+    m.rec.start(1000);
+    const began = Date.now();
+    let heard = 0, sent = began, busy = false;
+    m.timer = setInterval(() => {
+      meter.getFloatTimeDomainData(wave);
+      const now = Date.now();
+      if (Math.sqrt(wave.reduce((a, v) => a + v * v, 0) / wave.length) > 0.02) heard = now;
+      if ((heard && now - heard > QUIET_MS) || (!heard && now - began > WAIT_MS) || now - began > MAX_MS)
+        return stopMic(true);
+      if (heard && !busy && m.chunks.length && now - sent >= EVERY_MS) {
+        busy = true; sent = now;
+        countAudio(m.chunks.slice(), m.rec.mimeType || m.chunks[0].type, "voice-so-far")
+          .finally(() => { busy = false; });
+      }
+    }, 200);
+  } catch (e) {
+    if (mic === m) stopMic(false);
+    show("Microphone is not available. Allow it, or type your meal.");
+  }
+}
+$("mic").onclick = () => mic ? stopMic(true) : startMic();
+document.addEventListener("visibilitychange", () => { if (document.hidden) stopMic(true); });
 
 $("editBtn").onclick = () => {
   const t = draft.totals;
@@ -259,7 +361,7 @@ $("add").onclick = () => {
   const now = new Date();
   const meals = load();
   meals.push({ ...draft, id: String(now.getTime()), ts: now.toISOString(), day: dayKey(now),
-               source: draftFor === "photo" ? "photo" : "text" });
+               source: /^(photo|voice)$/.test(draftFor) ? draftFor : "text" });
   save(meals);
   $("words").blur();
   reset();
@@ -270,8 +372,9 @@ $("photoBtn").onclick = () => $("photo").click();
 $("photo").onchange = async () => {
   const file = $("photo").files[0];
   if (!file) return;
+  stopMic(false);
   clearTimeout(pauseTimer);
-  $("words").value = ""; draft = null;
+  $("words").value = ""; draft = null; draftFor = "";
   const img = await createImageBitmap(file);
   const r = Math.min(1, 1024 / Math.max(img.width, img.height));
   const c = document.createElement("canvas");
@@ -282,12 +385,36 @@ $("photo").onchange = async () => {
 };
 
 $("goalBtn").onclick = () => {
-  const v = prompt("Daily protein goal in grams", localStorage.getItem("silverfox_protein_goal") || "");
-  if (v === null) return;
-  const g = Math.round(num(v));
-  if (g > 0) localStorage.setItem("silverfox_protein_goal", String(g));
-  else localStorage.removeItem("silverfox_protein_goal");
-  render();
+  const g = JSON.parse(localStorage.getItem("silverfox_goals") || "{}");
+  $("gWeight").value = g.weight || ""; $("gAim").value = g.aim || ""; $("gMsg").textContent = "";
+  $("goals").hidden = !$("goals").hidden;
+};
+$("gSave").onclick = async () => {
+  const weight = num($("gWeight").value), aim = $("gAim").value.trim();
+  if ($("gKidney").checked) {
+    localStorage.removeItem("silverfox_protein_goal"); render();
+    return $("gMsg").textContent = "With kidney disease, please get your protein number from your doctor.";
+  }
+  if (weight < 70 || weight > 600 || !aim)
+    return $("gMsg").textContent = "Enter your weight and your goals.";
+  const key = apiKey();
+  if (!key) return $("gMsg").textContent = "No API key entered.";
+  $("gMsg").textContent = "Working it out…";
+  try {
+    const o = await gemini(key, [{ text: "Suggest a daily protein goal for an adult over 50. Weight: " +
+      weight + " lb. Their goals: " + aim + ". Stay between 1.0 and 1.6 g per kg of body weight. " +
+      'Reply with JSON only: {"protein_g":number,"reason":string}. Reason: one short plain sentence.' }]);
+    if (!num(o.protein_g)) throw new Error("No number came back.");
+    // Keep the answer inside the range whatever the AI says.
+    const kg = weight * 0.4536;
+    const g = Math.round(Math.min(kg * 1.6, Math.max(kg * 1.0, num(o.protein_g))));
+    localStorage.setItem("silverfox_protein_goal", String(g));
+    localStorage.setItem("silverfox_goals", JSON.stringify({ weight, aim }));
+    render();
+    $("gMsg").textContent = g + " g a day. " + String(o.reason || "") + " This is an estimate, not medical advice.";
+  } catch (e) {
+    $("gMsg").textContent = "Could not work it out: " + e.message;
+  }
 };
 
 $("keyBtn").onclick = () => { localStorage.removeItem("silverfox_gemini_key"); apiKey(); };
@@ -304,7 +431,7 @@ function render() {
   $("protein").textContent = goal ? "Protein " + had + " of " + goal + " g" : "Protein " + had + " g";
   $("bar").hidden = !goal;
   $("fill").style.width = goal ? Math.min(100, had / goal * 100) + "%" : "0";
-  $("goalBtn").textContent = goal ? "Change protein goal" : "Set protein goal";
+  $("goalBtn").textContent = goal ? "Change my goals" : "Set my goals";
   $("list").textContent = today.length ? "" : "Nothing logged yet";
   for (const m of today.slice().reverse()) {
     const row = document.createElement("div");
@@ -321,14 +448,22 @@ function render() {
     row.append(label, del);
     $("list").append(row);
   }
-  $("sums").textContent = [7, 30].map(n => {
+  $("hello").textContent = (now.getHours() < 12 ? "Good morning" : now.getHours() < 17 ? "Good afternoon" :
+    "Good evening") + " · " + now.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" });
+  $("sums").textContent = "";
+  for (const n of [7, 30]) {
     const days = new Set();
     for (let i = 0; i < n; i++) days.add(dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i)));
     const hit = meals.filter(m => days.has(m.day));
     const logged = new Set(hit.map(m => m.day)).size;
     const avg = logged ? Math.round(total(hit.map(m => m.totals)).calories / logged) : 0;
-    return "Last " + n + " days: " + avg + " kcal/day, " + logged + " days logged";
-  }).join(" | ");
+    const tile = document.createElement("div");
+    tile.className = "stat";
+    const big = document.createElement("b");
+    big.textContent = avg + " kcal";
+    tile.append("Last " + n + " days", big, "a day, " + logged + " logged");
+    $("sums").append(tile);
+  }
   publish();
 }
 // Family links: each person has their own, holding today's totals only.
