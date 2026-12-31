@@ -17,6 +17,10 @@ DATA CONTRACTS  (browser localStorage on the phone)
   silverfox_protein_goal: daily protein goal in grams, worked out by the AI
   silverfox_goals       : {weight (lb), aim (own words)}
   silverfox_family      : JSON array of {name, view, owner} family links
+  silverfox_calorie_limit: optional daily calorie number, typed by the user
+  silverfox_kidney      : "1" if kidney disease is ticked (turns suggestions off)
+  suggestion            : {why, meal_name, items[]} on the estimate on screen
+                          only; never saved with a meal
   silverfox_gemini_key  : Gemini API key, entered once. Never in this file.
   MODEL constant        : swap if Google renames the model.
 
@@ -60,6 +64,8 @@ USAGE
   #cal { font-size: 60px; font-weight: 800; color: var(--fox); font-variant-numeric: tabular-nums; }
   .small { font-size: 18px; color: var(--dim); }
   header .small { color: #2c3750; }
+  #tip { background: var(--card); border: 2px solid var(--fox); border-radius: 20px; padding: 16px; margin-bottom: 4px; }
+  #tip b { display: block; margin: 6px 0; }
   .meal { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 12px 14px;
           background: var(--card); border-radius: 14px; margin-bottom: 8px; }
   .meal button { width: auto; margin: 0; padding: 12px 16px; min-height: 48px; font-size: 18px; color: var(--dim);
@@ -107,8 +113,9 @@ USAGE
 <div id="goals" hidden>
 <label class="small">Your weight in pounds<input id="gWeight" type="number" inputmode="numeric"></label>
 <label class="small">Your goals, in your own words<textarea id="gAim" placeholder="Lose a little weight and keep my strength"></textarea></label>
+<label class="small">Daily calorie limit (optional)<input id="gCal" type="number" inputmode="numeric"></label>
 <label class="small check"><input id="gKidney" type="checkbox"> I have kidney disease</label>
-<button id="gSave">Work out my protein goal</button>
+<button id="gSave">Save my goals</button>
 <div class="small" id="gMsg"></div>
 </div>
 </header>
@@ -128,6 +135,12 @@ USAGE
   <label class="small">Protein (g)<input id="ePro" type="number" inputmode="numeric"></label>
   <label class="small">Carbs (g)<input id="eCarb" type="number" inputmode="numeric"></label>
   <label class="small">Fat (g)<input id="eFat" type="number" inputmode="numeric"></label>
+</div>
+
+<div id="tip" hidden>
+  <div class="small" id="tipWhy"></div>
+  <b id="tipMeal"></b>
+  <div class="pair"><button id="tipYes">Try this instead</button><button id="tipNo">Keep mine</button></div>
 </div>
 
 <button class="go" id="add" disabled>Add to Today</button>
@@ -205,13 +218,42 @@ async function gemini(key, parts) {
   return JSON.parse(text);
 }
 
+// Extra instructions so the estimate can carry a gentle "you might like" idea.
+// Empty when there are no goals to compare with, or kidney disease is ticked.
+function coach() {
+  if (localStorage.getItem("silverfox_kidney")) return "";
+  const aim = JSON.parse(localStorage.getItem("silverfox_goals") || "{}").aim || "";
+  const goal = num(localStorage.getItem("silverfox_protein_goal"));
+  const limit = num(localStorage.getItem("silverfox_calorie_limit"));
+  if (!aim && !goal && !limit) return "";
+  const today = dayKey(new Date());
+  const t = total(load().filter(m => m.day === today).map(m => m.totals));
+  return " The person is an adult over 50." +
+    (aim ? " Their goals in their own words: " + JSON.stringify(aim) + "." : "") +
+    (goal ? " Daily protein goal " + goal + " g, eaten so far " + Math.round(t.protein_g) + " g." : "") +
+    (limit ? " Daily calorie limit " + limit + ", eaten so far " + Math.round(t.calories) + "." : "") +
+    ' Also add a "suggestion" key to the JSON. Use null unless this food or drink clearly works ' +
+    "against those goals or goes over the calorie limit. Otherwise give " +
+    '{"why":string,"meal_name":string,"items":[same shape as above]}: the whole meal again with a ' +
+    "similar, realistic better choice (a drink for a drink). why is one short, warm sentence. " +
+    "Never scold, never call food bad, never suggest skipping a meal or eating very little.";
+}
+
 async function ask(parts) {
   const key = apiKey();
   if (!key) throw new Error("No API key entered.");
-  const o = await gemini(key, parts);
+  const extra = coach();
+  const o = await gemini(key, extra ? [...parts, { text: extra }] : parts);
   const items = Array.isArray(o.items) ? o.items : [];
   return { name: String(o.meal_name || (items[0] && items[0].name) || "Meal"),
-           items, totals: total(items), notes: String(o.notes || ""), edited: false };
+           items, totals: total(items), notes: String(o.notes || ""), edited: false,
+           suggestion: tidy(o.suggestion) };
+}
+
+function tidy(s) {
+  if (!s || !Array.isArray(s.items) || !s.items.length) return null;
+  return { why: String(s.why || ""), meal_name: String(s.meal_name || s.items[0].name),
+           items: s.items };
 }
 
 let draft = null;        // estimate on screen
@@ -229,6 +271,14 @@ function show(status) {
   $("detail").textContent = draft ? draft.items.map(i =>
     i.name + " " + Math.round(num(i.calories))).join(", ") + " · " + macroText(draft.totals) : "";
   $("add").disabled = $("editBtn").disabled = !current;
+  const s = current && !draft.edited && draft.suggestion;
+  $("tip").hidden = !s;
+  if (s) {
+    const t = total(s.items);
+    $("tipWhy").textContent = s.why;
+    $("tipMeal").textContent = "You might like: " + s.meal_name + " · about " +
+      Math.round(t.calories) + " kcal, " + Math.round(t.protein_g) + " g protein";
+  }
 }
 
 async function lookup(parts, label) {
@@ -354,13 +404,23 @@ $("edit").addEventListener("input", () => {
   draft.totals = { calories: num($("eCal").value), protein_g: num($("ePro").value),
                    carbs_g: num($("eCarb").value), fat_g: num($("eFat").value) };
   draft.edited = true;
+  $("tip").hidden = true;
   $("cal").textContent = Math.round(draft.totals.calories) + " kcal";
 });
+
+$("tipYes").onclick = () => {
+  const s = draft.suggestion;
+  draft = { ...draft, name: s.meal_name, items: s.items, totals: total(s.items), suggestion: null };
+  $("edit").hidden = true;
+  show();
+};
+$("tipNo").onclick = () => { draft.suggestion = null; show(); };
 
 $("add").onclick = () => {
   const now = new Date();
   const meals = load();
-  meals.push({ ...draft, id: String(now.getTime()), ts: now.toISOString(), day: dayKey(now),
+  const { suggestion, ...meal } = draft;
+  meals.push({ ...meal, id: String(now.getTime()), ts: now.toISOString(), day: dayKey(now),
                source: /^(photo|voice)$/.test(draftFor) ? draftFor : "text" });
   save(meals);
   $("words").blur();
@@ -386,15 +446,25 @@ $("photo").onchange = async () => {
 
 $("goalBtn").onclick = () => {
   const g = JSON.parse(localStorage.getItem("silverfox_goals") || "{}");
+  $("gCal").value = localStorage.getItem("silverfox_calorie_limit") || "";
+  $("gKidney").checked = !!localStorage.getItem("silverfox_kidney");
   $("gWeight").value = g.weight || ""; $("gAim").value = g.aim || ""; $("gMsg").textContent = "";
   $("goals").hidden = !$("goals").hidden;
 };
 $("gSave").onclick = async () => {
   const weight = num($("gWeight").value), aim = $("gAim").value.trim();
+  const limit = num($("gCal").value);
+  if (limit && (limit < 1200 || limit > 6000))
+    return $("gMsg").textContent = "Enter a calorie limit from 1200 to 6000, or leave it empty.";
+  if (limit) localStorage.setItem("silverfox_calorie_limit", String(limit));
+  else localStorage.removeItem("silverfox_calorie_limit");
   if ($("gKidney").checked) {
+    localStorage.setItem("silverfox_kidney", "1");
     localStorage.removeItem("silverfox_protein_goal"); render();
     return $("gMsg").textContent = "With kidney disease, please get your protein number from your doctor.";
   }
+  localStorage.removeItem("silverfox_kidney");
+  if (limit && !weight && !aim) return $("gMsg").textContent = "Calorie limit saved.";
   if (weight < 70 || weight > 600 || !aim)
     return $("gMsg").textContent = "Enter your weight and your goals.";
   const key = apiKey();
