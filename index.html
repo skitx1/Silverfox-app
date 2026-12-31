@@ -180,6 +180,9 @@ USAGE
 <script src="share.js"></script>
 <script>
 const MODEL = "gemini-2.5-flash";
+// Web address of server/worker.js once it is set up. While empty, each phone
+// uses its own pasted key.
+const PROXY_URL = "";
 const GAP_MS = 3000;   // shortest time between lookups while words keep coming
 const PAUSE_MS = 900;  // a pause this long triggers a lookup
 const $ = id => document.getElementById(id);
@@ -209,6 +212,7 @@ const macroText = t => "Protein " + Math.round(t.protein_g) + " g · Carbs " +
   Math.round(t.carbs_g) + " g · Fat " + Math.round(t.fat_g) + " g";
 
 function apiKey() {
+  if (PROXY_URL) return "server";   // the server holds the real key
   let k = localStorage.getItem("silverfox_gemini_key");
   if (!k) {
     k = (prompt("Paste your Gemini API key (saved on this phone only)") || "").trim();
@@ -218,11 +222,13 @@ function apiKey() {
 }
 
 async function gemini(key, parts) {
-  const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" +
-    MODEL + ":generateContent", {
+  const url = PROXY_URL || "https://generativelanguage.googleapis.com/v1beta/models/" +
+    MODEL + ":generateContent";
+  const res = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-    body: JSON.stringify({ contents: [{ parts }],
+    headers: PROXY_URL ? { "Content-Type": "application/json" }
+      : { "Content-Type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify(PROXY_URL ? { parts } : { contents: [{ parts }],
       generationConfig: { responseMimeType: "application/json", temperature: 0.2 } })
   });
   const body = await res.json();
@@ -632,6 +638,7 @@ $("invite").onclick = async () => {
 
 document.addEventListener("visibilitychange", render);
 renderFamily();
+$("keyBtn").hidden = !!PROXY_URL;
 // First-time setup: anyone without saved goals answers the questions once.
 const saved = JSON.parse(localStorage.getItem("silverfox_goals") || "null");
 if (!saved || (!saved.pick && !localStorage.getItem("silverfox_kidney"))) {
