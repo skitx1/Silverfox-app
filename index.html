@@ -14,10 +14,12 @@ DATA CONTRACTS  (browser localStorage on the phone)
                           { id, ts, day "YYYY-MM-DD", name, source, items[],
                             totals {calories,protein_g,carbs_g,fat_g},
                             notes, edited }
-  silverfox_protein_goal: daily protein goal in grams, worked out by the AI
-  silverfox_goals       : {weight (lb), aim (own words)}
+  silverfox_protein_goal: daily protein goal in grams, worked out by the AI once
+  silverfox_goals       : {pick, words, aim, weight (lb), feet, inches, age,
+                           sex "f"|"m", activity (multiplier)}; present
+                           means first-time setup is done
   silverfox_family      : JSON array of {name, view, owner} family links
-  silverfox_calorie_limit: optional daily calorie number, typed by the user
+  silverfox_calorie_limit: daily calorie goal, worked out by the AI once
   silverfox_kidney      : "1" if kidney disease is ticked (turns suggestions off)
   suggestion            : {why, meal_name, items[]} on the estimate on screen
                           only; never saved with a meal
@@ -70,15 +72,16 @@ USAGE
           background: var(--card); border-radius: 14px; margin-bottom: 8px; }
   .meal button { width: auto; margin: 0; padding: 12px 16px; min-height: 48px; font-size: 18px; color: var(--dim);
           background: transparent; }
-  #keyBtn { background: transparent; border: 0; color: var(--dim); font-size: 18px; margin-top: 24px; }
+  #keyBtn, #goalBtn { background: transparent; border: 0; color: var(--dim); font-size: 18px; margin-top: 24px; }
   #protein { font-size: 26px; font-weight: 800; margin-top: 14px; }
   #bar { height: 18px; border-radius: 9px; background: #7f8ca6; overflow: hidden; margin: 8px 0; }
   #fill { height: 100%; width: 0; background: #14663a; }
-  #goalBtn { background: #141b2b; color: #fff; border: 0; }
   #mic { margin-top: 16px; font-size: 27px; font-weight: 800; padding: 26px; border: 0; color: #141b2b;
          background: linear-gradient(135deg, #f4f7fb, #b9c4d6); }
   #mic.on { background: #c8323c; color: #fff; }
   #goals label { display: block; margin-top: 12px; color: #141b2b; }
+  #goals select { font: inherit; width: 100%; color: var(--text); background: var(--card); border-radius: 16px;
+           border: 1px solid #56668a; padding: 17px; }
   #goals input, #goals textarea { color: var(--text); }
   #goals .check input { width: 26px; height: 26px; vertical-align: middle; }
   #gMsg { margin-top: 8px; }
@@ -109,13 +112,25 @@ USAGE
 <div id="protein"></div>
 <div id="bar" hidden><div id="fill"></div></div>
 <div class="small" id="macros"></div>
-<button id="goalBtn">Set my goals</button>
 <div id="goals" hidden>
+<p class="small">Set this up once. SilverFox works out your daily numbers for you.</p>
+<label class="small">What matters most to you?<select id="gPick">
+<option value="">Choose one</option><option>Lose weight and keep my muscle</option>
+<option>Keep or build muscle</option><option>Stay at my weight and eat well</option></select></label>
+<label class="small">Anything else? (optional)<textarea id="gAim" placeholder="I want to keep up with my grandchildren"></textarea></label>
 <label class="small">Your weight in pounds<input id="gWeight" type="number" inputmode="numeric"></label>
-<label class="small">Your goals, in your own words<textarea id="gAim" placeholder="Lose a little weight and keep my strength"></textarea></label>
-<label class="small">Daily calorie limit (optional)<input id="gCal" type="number" inputmode="numeric"></label>
+<div class="pair">
+<label class="small">Height: feet<input id="gFeet" type="number" inputmode="numeric"></label>
+<label class="small">Inches<input id="gInches" type="number" inputmode="numeric"></label>
+</div>
+<label class="small">Your age<input id="gAge" type="number" inputmode="numeric"></label>
+<label class="small">Sex (changes the calorie math)<select id="gSex">
+<option value="">Choose one</option><option value="f">Female</option><option value="m">Male</option></select></label>
+<label class="small">How active are you?<select id="gActive">
+<option value="">Choose one</option><option value="1.2">Mostly sitting</option>
+<option value="1.375">Light walking or exercise</option><option value="1.55">Active most days</option></select></label>
 <label class="small check"><input id="gKidney" type="checkbox"> I have kidney disease</label>
-<button id="gSave">Save my goals</button>
+<button id="gSave">Work out my goals</button>
 <div class="small" id="gMsg"></div>
 </div>
 </header>
@@ -159,6 +174,7 @@ USAGE
 <div id="people"></div>
 <button id="invite">Invite family</button>
 </div>
+<button id="goalBtn">Change my goals</button>
 <button id="keyBtn">Reset API key</button>
 
 <script src="share.js"></script>
@@ -231,9 +247,9 @@ function coach() {
   return " The person is an adult over 50." +
     (aim ? " Their goals in their own words: " + JSON.stringify(aim) + "." : "") +
     (goal ? " Daily protein goal " + goal + " g, eaten so far " + Math.round(t.protein_g) + " g." : "") +
-    (limit ? " Daily calorie limit " + limit + ", eaten so far " + Math.round(t.calories) + "." : "") +
+    (limit ? " Daily calorie goal " + limit + ", eaten so far " + Math.round(t.calories) + "." : "") +
     ' Also add a "suggestion" key to the JSON. Use null unless this food or drink clearly works ' +
-    "against those goals or goes over the calorie limit. Otherwise give " +
+    "against those goals or goes over the calorie goal. Otherwise give " +
     '{"why":string,"meal_name":string,"items":[same shape as above]}: the whole meal again with a ' +
     "similar, realistic better choice (a drink for a drink). why is one short, warm sentence. " +
     "Never scold, never call food bad, never suggest skipping a meal or eating very little.";
@@ -444,44 +460,69 @@ $("photo").onchange = async () => {
     data: c.toDataURL("image/jpeg", 0.8).split(",")[1] } }], "photo");
 };
 
-$("goalBtn").onclick = () => {
+const FIELDS = { pick: "gPick", words: "gAim", weight: "gWeight", feet: "gFeet", inches: "gInches",
+                 age: "gAge", sex: "gSex", activity: "gActive" };
+function openGoals() {
   const g = JSON.parse(localStorage.getItem("silverfox_goals") || "{}");
-  $("gCal").value = localStorage.getItem("silverfox_calorie_limit") || "";
+  for (const k in FIELDS) $(FIELDS[k]).value = g[k] ?? "";
   $("gKidney").checked = !!localStorage.getItem("silverfox_kidney");
-  $("gWeight").value = g.weight || ""; $("gAim").value = g.aim || ""; $("gMsg").textContent = "";
-  $("goals").hidden = !$("goals").hidden;
+  $("gMsg").textContent = "";
+  $("goals").hidden = false;
+}
+$("goalBtn").onclick = () => {
+  if (!$("goals").hidden) return $("goals").hidden = true;
+  openGoals();
+  $("goals").scrollIntoView();
 };
+
+// Safe range for the daily calorie goal, using the Mifflin-St Jeor formula for
+// what a body burns in a day. The AI chooses a number; code keeps it inside this.
+function calorieRange(g) {
+  const kg = g.weight * 0.4536, cm = (g.feet * 12 + g.inches) * 2.54;
+  const burn = (10 * kg + 6.25 * cm - 5 * g.age + (g.sex === "m" ? 5 : -161)) * g.activity;
+  const floor = g.sex === "m" ? 1500 : 1200;
+  const thin = kg / Math.pow(cm / 100, 2) < 18.5;   // never a deficit when underweight
+  const low = Math.max(floor, thin ? burn : burn - 500);
+  return { burn: Math.round(burn), low: Math.round(low), high: Math.round(Math.max(low, burn + 300)) };
+}
+
 $("gSave").onclick = async () => {
-  const weight = num($("gWeight").value), aim = $("gAim").value.trim();
-  const limit = num($("gCal").value);
-  if (limit && (limit < 1200 || limit > 6000))
-    return $("gMsg").textContent = "Enter a calorie limit from 1200 to 6000, or leave it empty.";
-  if (limit) localStorage.setItem("silverfox_calorie_limit", String(limit));
-  else localStorage.removeItem("silverfox_calorie_limit");
   if ($("gKidney").checked) {
     localStorage.setItem("silverfox_kidney", "1");
-    localStorage.removeItem("silverfox_protein_goal"); render();
-    return $("gMsg").textContent = "With kidney disease, please get your protein number from your doctor.";
+    localStorage.removeItem("silverfox_protein_goal");
+    localStorage.removeItem("silverfox_calorie_limit");
+    localStorage.setItem("silverfox_goals", JSON.stringify({}));
+    render();
+    return $("gMsg").textContent = "With kidney disease, please get your food goals from your doctor. You can still log meals.";
   }
-  localStorage.removeItem("silverfox_kidney");
-  if (limit && !weight && !aim) return $("gMsg").textContent = "Calorie limit saved.";
-  if (weight < 70 || weight > 600 || !aim)
-    return $("gMsg").textContent = "Enter your weight and your goals.";
+  const g = {};
+  for (const k in FIELDS) g[k] = $(FIELDS[k]).value.trim();
+  for (const k of ["weight", "feet", "inches", "age", "activity"]) g[k] = num(g[k]);
+  if (!g.pick || !g.sex || !g.activity || g.weight < 70 || g.weight > 600 ||
+      g.feet < 4 || g.feet > 7 || g.inches < 0 || g.inches > 11 || g.age < 18 || g.age > 110)
+    return $("gMsg").textContent = "Please answer each question and check the numbers.";
+  g.aim = g.pick + (g.words ? ". " + g.words : "");
   const key = apiKey();
   if (!key) return $("gMsg").textContent = "No API key entered.";
   $("gMsg").textContent = "Working it out…";
+  const r = calorieRange(g), kg = g.weight * 0.4536;
   try {
-    const o = await gemini(key, [{ text: "Suggest a daily protein goal for an adult over 50. Weight: " +
-      weight + " lb. Their goals: " + aim + ". Stay between 1.0 and 1.6 g per kg of body weight. " +
-      'Reply with JSON only: {"protein_g":number,"reason":string}. Reason: one short plain sentence.' }]);
-    if (!num(o.protein_g)) throw new Error("No number came back.");
-    // Keep the answer inside the range whatever the AI says.
-    const kg = weight * 0.4536;
-    const g = Math.round(Math.min(kg * 1.6, Math.max(kg * 1.0, num(o.protein_g))));
-    localStorage.setItem("silverfox_protein_goal", String(g));
-    localStorage.setItem("silverfox_goals", JSON.stringify({ weight, aim }));
+    const o = await gemini(key, [{ text: "Suggest daily calorie and protein goals for an adult. " +
+      JSON.stringify(g) + " (weight in pounds). Estimated calories burned a day: " + r.burn +
+      ". Calories must be from " + r.low + " to " + r.high + ". Protein from 1.0 to 1.6 g per kg. " +
+      'Reply with JSON only: {"calories":number,"protein_g":number,"reason":string}. ' +
+      "Reason: one short plain sentence." }]);
+    if (!num(o.calories) || !num(o.protein_g)) throw new Error("No numbers came back.");
+    const within = (v, a, b) => Math.round(Math.min(b, Math.max(a, v)));
+    const cal = within(num(o.calories), r.low, r.high);
+    const protein = within(num(o.protein_g), kg * 1.0, kg * 1.6);
+    localStorage.removeItem("silverfox_kidney");
+    localStorage.setItem("silverfox_calorie_limit", String(cal));
+    localStorage.setItem("silverfox_protein_goal", String(protein));
+    localStorage.setItem("silverfox_goals", JSON.stringify(g));
     render();
-    $("gMsg").textContent = g + " g a day. " + String(o.reason || "") + " This is an estimate, not medical advice.";
+    $("gMsg").textContent = "Your daily goals: " + cal + " calories and " + protein + " g protein. " +
+      String(o.reason || "") + " These are estimates, not medical advice.";
   } catch (e) {
     $("gMsg").textContent = "Could not work it out: " + e.message;
   }
@@ -494,14 +535,14 @@ function render() {
   const now = new Date();
   const today = meals.filter(m => m.day === dayKey(now));
   const t = total(today.map(m => m.totals));
-  $("today").textContent = Math.round(t.calories) + " kcal today";
+  const cals = num(localStorage.getItem("silverfox_calorie_limit"));
+  $("today").textContent = Math.round(t.calories) + (cals ? " of " + cals : "") + " kcal today";
   $("macros").textContent = "Carbs " + Math.round(t.carbs_g) + " g · Fat " + Math.round(t.fat_g) + " g";
   const goal = num(localStorage.getItem("silverfox_protein_goal"));
   const had = Math.round(t.protein_g);
   $("protein").textContent = goal ? "Protein " + had + " of " + goal + " g" : "Protein " + had + " g";
   $("bar").hidden = !goal;
   $("fill").style.width = goal ? Math.min(100, had / goal * 100) + "%" : "0";
-  $("goalBtn").textContent = goal ? "Change my goals" : "Set my goals";
   $("list").textContent = today.length ? "" : "Nothing logged yet";
   for (const m of today.slice().reverse()) {
     const row = document.createElement("div");
@@ -591,6 +632,14 @@ $("invite").onclick = async () => {
 
 document.addEventListener("visibilitychange", render);
 renderFamily();
+// First-time setup: anyone without saved goals answers the questions once.
+const saved = JSON.parse(localStorage.getItem("silverfox_goals") || "null");
+if (!saved || (!saved.pick && !localStorage.getItem("silverfox_kidney"))) {
+  localStorage.removeItem("silverfox_calorie_limit");   // old typed-in number
+  openGoals();
+  const old = saved || {};   // keep what an earlier version already asked
+  $("gWeight").value = old.weight || ""; $("gAim").value = old.aim || "";
+}
 render();
 </script>
 </body>
