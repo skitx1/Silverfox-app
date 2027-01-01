@@ -15,7 +15,7 @@ DATA CONTRACTS  (browser localStorage on the phone)
                             totals {calories,protein_g,carbs_g,fat_g},
                             notes, edited }
   silverfox_protein_goal: daily protein goal in grams, worked out by the AI once
-  silverfox_goals       : {pick, words, aim, weight (lb), feet, inches, age,
+  silverfox_goals       : {pick, pick2, words, aim, weight (lb), feet, inches, age,
                            sex "f"|"m", activity (multiplier), glp1, gout,
                           bloat (true|false)}; present
                            means first-time setup is done
@@ -120,8 +120,18 @@ USAGE
 <div id="goals" hidden>
 <p class="small">Set this up once. SilverFox works out your daily numbers for you.</p>
 <label class="small">What matters most to you?<select id="gPick">
-<option value="">Choose one</option><option>Lose weight and keep my muscle</option>
-<option>Keep or build muscle</option><option>Stay at my weight and eat well</option></select></label>
+<option value="">Choose one</option>
+<option value="Manage my GLP-1 medicine">Manage my GLP-1 medicine</option>
+<option value="Prevent gout">Prevent gout</option>
+<option value="Less bloating, not so full after eating">Less bloating, not so full after eating</option>
+<option>Lose weight</option><option>Build muscle</option><option>Stay at my weight and eat well</option></select></label>
+<label class="small">A second goal (optional)<select id="gPick2">
+<option value="">None</option>
+<option value="Manage my GLP-1 medicine">Manage my GLP-1 medicine</option>
+<option value="Prevent gout">Prevent gout</option>
+<option value="Less bloating, not so full after eating">Less bloating, not so full after eating</option>
+<option>Lose weight</option><option>Build muscle</option><option>Stay at my weight and eat well</option></select></label>
+<p class="small">Check these goals with your doctor. SilverFox does not give medical advice.</p>
 <label class="small">Anything else? (optional)<textarea id="gAim" placeholder="I want to keep up with my grandchildren"></textarea></label>
 <label class="small">Your weight in pounds<input id="gWeight" type="number" inputmode="numeric"></label>
 <div class="pair">
@@ -134,10 +144,6 @@ USAGE
 <label class="small">How active are you?<select id="gActive">
 <option value="">Choose one</option><option value="1.2">Mostly sitting</option>
 <option value="1.375">Light walking or exercise</option><option value="1.55">Active most days</option></select></label>
-<label class="small check"><input id="gGlp1" type="checkbox"> I take a GLP-1 medicine</label>
-<label class="small check"><input id="gGout" type="checkbox"> Help me avoid gout</label>
-<label class="small check"><input id="gBloat" type="checkbox"> Less bloating, not so full after eating</label>
-<p class="small">Check these goals with your doctor. SilverFox does not give medical advice.</p>
 <label class="small check"><input id="gKidney" type="checkbox"> I have kidney disease</label>
 <button id="gSave">Work out my goals</button>
 <div class="small" id="gMsg"></div>
@@ -538,13 +544,13 @@ $("photo").onchange = async () => {
     data: c.toDataURL("image/jpeg", 0.8).split(",")[1] } }], "photo");
 };
 
-const FIELDS = { pick: "gPick", words: "gAim", weight: "gWeight", feet: "gFeet", inches: "gInches",
+const FIELDS = { pick: "gPick", pick2: "gPick2", words: "gAim", weight: "gWeight", feet: "gFeet", inches: "gInches",
                  age: "gAge", sex: "gSex", activity: "gActive" };
-const TICKS = { glp1: "gGlp1", gout: "gGout", bloat: "gBloat" };
+// Words in a chosen goal that switch on the matching extra food guidance.
+const FLAGS = { glp1: "GLP-1", gout: "gout", bloat: "bloating" };
 function openGoals() {
   const g = JSON.parse(localStorage.getItem("silverfox_goals") || "{}");
   for (const k in FIELDS) $(FIELDS[k]).value = g[k] ?? "";
-  for (const k in TICKS) $(TICKS[k]).checked = !!g[k];
   $("gKidney").checked = !!localStorage.getItem("silverfox_kidney");
   $("gMsg").textContent = "";
   $("goals").hidden = false;
@@ -581,8 +587,8 @@ $("gSave").onclick = async () => {
   if (!g.pick || !g.sex || !g.activity || g.weight < 70 || g.weight > 600 ||
       g.feet < 4 || g.feet > 7 || g.inches < 0 || g.inches > 11 || g.age < 18 || g.age > 110)
     return $("gMsg").textContent = "Please answer each question and check the numbers.";
-  for (const k in TICKS) g[k] = $(TICKS[k]).checked;
-  g.aim = g.pick + (g.words ? ". " + g.words : "");
+  for (const k in FLAGS) g[k] = (g.pick + " " + g.pick2).includes(FLAGS[k]);
+  g.aim = g.pick + (g.pick2 && g.pick2 !== g.pick ? ". Also: " + g.pick2 : "") + (g.words ? ". " + g.words : "");
   const key = apiKey();
   if (!key) return $("gMsg").textContent = "No API key entered.";
   $("gMsg").textContent = "Working it out…";
