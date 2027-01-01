@@ -16,13 +16,16 @@ DATA CONTRACTS  (browser localStorage on the phone)
                             notes, edited }
   silverfox_protein_goal: daily protein goal in grams, worked out by the AI once
   silverfox_goals       : {pick, words, aim, weight (lb), feet, inches, age,
-                           sex "f"|"m", activity (multiplier)}; present
+                           sex "f"|"m", activity (multiplier), glp1, gout,
+                          bloat (true|false)}; present
                            means first-time setup is done
   silverfox_family      : JSON array of {name, view, owner} family links
   silverfox_calorie_limit: daily calorie goal, worked out by the AI once
   silverfox_kidney      : "1" if kidney disease is ticked (turns suggestions off)
   suggestion            : {why, meal_name, items[]} on the estimate on screen
                           only; never saved with a meal
+  options               : up to 3 {why, meal_name, items[]} from the
+                          "Show me alternatives" button; never saved
   silverfox_gemini_key  : Gemini API key, entered once. Never in this file.
   MODEL constant        : swap if Google renames the model.
 
@@ -85,6 +88,8 @@ USAGE
   #goals input, #goals textarea { color: var(--text); }
   #goals .check input { width: 26px; height: 26px; vertical-align: middle; }
   #gMsg { margin-top: 8px; }
+  #alts button { text-align: left; border: 2px solid var(--fox); font-weight: 500; }
+  #alts b { display: block; }
   #hello { font-size: 17px; font-weight: 500; color: var(--dim); letter-spacing: 0; }
   .pair { display: flex; gap: 10px; }
   .pair > * { flex: 1; }
@@ -129,6 +134,10 @@ USAGE
 <label class="small">How active are you?<select id="gActive">
 <option value="">Choose one</option><option value="1.2">Mostly sitting</option>
 <option value="1.375">Light walking or exercise</option><option value="1.55">Active most days</option></select></label>
+<label class="small check"><input id="gGlp1" type="checkbox"> I take a GLP-1 medicine</label>
+<label class="small check"><input id="gGout" type="checkbox"> Help me avoid gout</label>
+<label class="small check"><input id="gBloat" type="checkbox"> Less bloating, not so full after eating</label>
+<p class="small">Check these goals with your doctor. SilverFox does not give medical advice.</p>
 <label class="small check"><input id="gKidney" type="checkbox"> I have kidney disease</label>
 <button id="gSave">Work out my goals</button>
 <div class="small" id="gMsg"></div>
@@ -157,6 +166,9 @@ USAGE
   <b id="tipMeal"></b>
   <div class="pair"><button id="tipYes">Try this instead</button><button id="tipNo">Keep mine</button></div>
 </div>
+
+<button id="altBtn" hidden>Show me alternatives</button>
+<div id="alts"></div>
 
 <button class="go" id="add" disabled>Add to Today</button>
 <div class="pair">
@@ -240,11 +252,22 @@ async function gemini(key, parts) {
   return JSON.parse(text);
 }
 
+// The extra goals ticked at setup, written out for the AI.
+function needs(g) {
+  return (g.glp1 ? " They take a GLP-1 medicine: put protein first to protect muscle, favor smaller " +
+      "meals with fiber and fluids, and go easy on greasy or very rich food." : "") +
+    (g.gout ? " They want to avoid gout: limit red meat, organ meats, shellfish, sardines, anchovies, " +
+      "beer, liquor and sugary drinks; favor low-fat dairy, vegetables and water." : "") +
+    (g.bloat ? " They want less bloating and to feel less overfull: favor smaller portions, and go easy " +
+      "on fizzy drinks, beans, onions, sugar alcohols and very fatty food." : "");
+}
+const myGoals = () => JSON.parse(localStorage.getItem("silverfox_goals") || "{}");
+
 // Extra instructions so the estimate can carry a gentle "you might like" idea.
 // Empty when there are no goals to compare with, or kidney disease is ticked.
 function coach() {
   if (localStorage.getItem("silverfox_kidney")) return "";
-  const aim = JSON.parse(localStorage.getItem("silverfox_goals") || "{}").aim || "";
+  const aim = myGoals().aim || "";
   const goal = num(localStorage.getItem("silverfox_protein_goal"));
   const limit = num(localStorage.getItem("silverfox_calorie_limit"));
   if (!aim && !goal && !limit) return "";
@@ -252,6 +275,7 @@ function coach() {
   const t = total(load().filter(m => m.day === today).map(m => m.totals));
   return " The person is an adult over 50." +
     (aim ? " Their goals in their own words: " + JSON.stringify(aim) + "." : "") +
+    needs(myGoals()) +
     (goal ? " Daily protein goal " + goal + " g, eaten so far " + Math.round(t.protein_g) + " g." : "") +
     (limit ? " Daily calorie goal " + limit + ", eaten so far " + Math.round(t.calories) + "." : "") +
     ' Also add a "suggestion" key to the JSON. Use null unless this food or drink clearly works ' +
@@ -293,6 +317,7 @@ function show(status) {
   $("detail").textContent = draft ? draft.items.map(i =>
     i.name + " " + Math.round(num(i.calories))).join(", ") + " · " + macroText(draft.totals) : "";
   $("add").disabled = $("editBtn").disabled = !current;
+  showAlts(current);
   const s = current && !draft.edited && draft.suggestion;
   $("tip").hidden = !s;
   if (s) {
@@ -302,6 +327,52 @@ function show(status) {
       Math.round(t.calories) + " kcal, " + Math.round(t.protein_g) + " g protein";
   }
 }
+
+// "Show me alternatives": other things to eat instead of the meal on screen.
+function showAlts(current) {
+  const ok = current && !draft.edited && coach() !== "";
+  $("altBtn").hidden = !ok;
+  $("alts").textContent = "";
+  if (!ok) return;
+  for (const o of draft.options || []) {
+    const t = total(o.items);
+    const pick = document.createElement("button");
+    const name = document.createElement("b");
+    name.textContent = o.meal_name + " · about " + Math.round(t.calories) + " kcal, " +
+      Math.round(t.protein_g) + " g protein";
+    pick.append(name, o.why);
+    pick.onclick = () => {
+      draft = { ...draft, name: o.meal_name, items: o.items, totals: total(o.items),
+                suggestion: null, options: null };
+      show();
+    };
+    $("alts").append(pick);
+  }
+}
+
+$("altBtn").onclick = async () => {
+  const meal = draft, key = apiKey();
+  if (!key) return show("No API key entered.");
+  $("altBtn").disabled = true;
+  $("altBtn").textContent = "Finding ideas…";
+  try {
+    const o = await gemini(key, [{ text: "Someone is about to eat this: " +
+      JSON.stringify({ meal_name: meal.name, items: meal.items }) + "." + coach().split(' Also add')[0] +
+      " Give 3 different, realistic things they could have instead that fit their goals better. " +
+      'Reply with JSON only: {"options":[{"why":string,"meal_name":string,"items":[{"name":string,' +
+      '"portion":string,"calories":number,"protein_g":number,"carbs_g":number,"fat_g":number}]}]}. ' +
+      "why is one short, warm sentence. Never scold, never call food bad, never suggest skipping " +
+      "a meal or eating very little." }]);
+    const found = (Array.isArray(o.options) ? o.options : []).map(tidy).filter(Boolean).slice(0, 3);
+    if (!found.length) throw new Error("No ideas came back.");
+    if (draft === meal) { draft.options = found; show(); }
+  } catch (e) {
+    if (draft === meal) show("Could not get ideas: " + e.message);
+  } finally {
+    $("altBtn").disabled = false;
+    $("altBtn").textContent = "Show me alternatives";
+  }
+};
 
 async function lookup(parts, label) {
   const mine = ++seq;
@@ -427,12 +498,13 @@ $("edit").addEventListener("input", () => {
                    carbs_g: num($("eCarb").value), fat_g: num($("eFat").value) };
   draft.edited = true;
   $("tip").hidden = true;
+  showAlts(false);
   $("cal").textContent = Math.round(draft.totals.calories) + " kcal";
 });
 
 $("tipYes").onclick = () => {
   const s = draft.suggestion;
-  draft = { ...draft, name: s.meal_name, items: s.items, totals: total(s.items), suggestion: null };
+  draft = { ...draft, name: s.meal_name, items: s.items, totals: total(s.items), suggestion: null, options: null };
   $("edit").hidden = true;
   show();
 };
@@ -441,7 +513,7 @@ $("tipNo").onclick = () => { draft.suggestion = null; show(); };
 $("add").onclick = () => {
   const now = new Date();
   const meals = load();
-  const { suggestion, ...meal } = draft;
+  const { suggestion, options, ...meal } = draft;
   meals.push({ ...meal, id: String(now.getTime()), ts: now.toISOString(), day: dayKey(now),
                source: /^(photo|voice)$/.test(draftFor) ? draftFor : "text" });
   save(meals);
@@ -468,9 +540,11 @@ $("photo").onchange = async () => {
 
 const FIELDS = { pick: "gPick", words: "gAim", weight: "gWeight", feet: "gFeet", inches: "gInches",
                  age: "gAge", sex: "gSex", activity: "gActive" };
+const TICKS = { glp1: "gGlp1", gout: "gGout", bloat: "gBloat" };
 function openGoals() {
   const g = JSON.parse(localStorage.getItem("silverfox_goals") || "{}");
   for (const k in FIELDS) $(FIELDS[k]).value = g[k] ?? "";
+  for (const k in TICKS) $(TICKS[k]).checked = !!g[k];
   $("gKidney").checked = !!localStorage.getItem("silverfox_kidney");
   $("gMsg").textContent = "";
   $("goals").hidden = false;
@@ -507,21 +581,23 @@ $("gSave").onclick = async () => {
   if (!g.pick || !g.sex || !g.activity || g.weight < 70 || g.weight > 600 ||
       g.feet < 4 || g.feet > 7 || g.inches < 0 || g.inches > 11 || g.age < 18 || g.age > 110)
     return $("gMsg").textContent = "Please answer each question and check the numbers.";
+  for (const k in TICKS) g[k] = $(TICKS[k]).checked;
   g.aim = g.pick + (g.words ? ". " + g.words : "");
   const key = apiKey();
   if (!key) return $("gMsg").textContent = "No API key entered.";
   $("gMsg").textContent = "Working it out…";
   const r = calorieRange(g), kg = g.weight * 0.4536;
+  const least = g.glp1 ? 1.2 : 1.0;   // more protein on a GLP-1, to protect muscle
   try {
     const o = await gemini(key, [{ text: "Suggest daily calorie and protein goals for an adult. " +
       JSON.stringify(g) + " (weight in pounds). Estimated calories burned a day: " + r.burn +
-      ". Calories must be from " + r.low + " to " + r.high + ". Protein from 1.0 to 1.6 g per kg. " +
+      ". Calories must be from " + r.low + " to " + r.high + ". Protein from " + least + " to 1.6 g per kg." + needs(g) + " " +
       'Reply with JSON only: {"calories":number,"protein_g":number,"reason":string}. ' +
       "Reason: one short plain sentence." }]);
     if (!num(o.calories) || !num(o.protein_g)) throw new Error("No numbers came back.");
     const within = (v, a, b) => Math.round(Math.min(b, Math.max(a, v)));
     const cal = within(num(o.calories), r.low, r.high);
-    const protein = within(num(o.protein_g), kg * 1.0, kg * 1.6);
+    const protein = within(num(o.protein_g), kg * least, kg * 1.6);
     localStorage.removeItem("silverfox_kidney");
     localStorage.setItem("silverfox_calorie_limit", String(cal));
     localStorage.setItem("silverfox_protein_goal", String(protein));
